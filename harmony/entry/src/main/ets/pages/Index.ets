@@ -20,6 +20,7 @@ import {
   ToolRegistry,
   UiRenderHandler
 } from '@loop/agent-core';
+import { getLocalLlmBinding } from '../llm/LocalLlmBinding';
 import { A2uiFallbackView } from '../agenui/A2uiFallbackView';
 import { hasRenderableRoot, parseComponentsFromJsonl } from '../agenui/A2uiFallbackParser';
 import { componentsFromUiEvent } from '../agenui/LoopUiApplier';
@@ -171,16 +172,22 @@ struct Index {
 
     let finalAnswer: string | null = null;
 
-    try {
+    let disposableModel: SessionBackedModel | null = null;
+
+try {
       const context = this.getAbilityContext();
-      let modelInfo = await createLoopModelInfo(context);
+      const localBinding = await getLocalLlmBinding();
+      let modelInfo = await createLoopModelInfo(context, undefined, localBinding ?? undefined);
       let skillSnapshot: SkillSnapshot | undefined = undefined;
       if (modelInfo.mode === 'llm') {
         skillSnapshot = this.skillSnapshot ?? await createSkillSnapshot(context);
         this.skillSnapshot = skillSnapshot;
-        modelInfo = await createLoopModelInfo(context, skillSnapshot);
+        modelInfo = await createLoopModelInfo(context, skillSnapshot, localBinding ?? undefined);
       }
       this.updateModelStatus(modelInfo.mode, modelInfo.modelName);
+      if (modelInfo.model instanceof SessionBackedModel) {
+        disposableModel = modelInfo.model as SessionBackedModel;
+      }
 
       const uiHandler = await this.buildUiHandler();
       if (modelInfo.mode === 'llm' && skillSnapshot !== undefined && !this.toolRegistryIncludesSkills) {
@@ -225,6 +232,9 @@ struct Index {
         this.addEvent(event);
       }, this.conversation);
     } finally {
+      if (disposableModel !== null) {
+        disposableModel.dispose();
+      }
       if (finalAnswer !== null) {
         this.conversation.addUser(task);
         this.conversation.addAssistant(finalAnswer);

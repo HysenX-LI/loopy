@@ -59,6 +59,20 @@ export class LlmProvider {
     }
   }
 
+
+  static async readUseLocalLlm(context: common.UIAbilityContext): Promise<boolean> {
+    try {
+      const raw = await context.resourceManager.getRawFileContent('llm_config.json');
+      const decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+      const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer);
+      const text = decoder.decodeToString(bytes);
+      const json = JSON.parse(text) as LlmConfigJson;
+      return json.useLocalLlm ?? false;
+    } catch (_error) {
+      return false;
+    }
+  }
+
   private static trimTrailingSlash(value: string): string {
     let trimmed = value.trim();
     while (trimmed.endsWith('/')) {

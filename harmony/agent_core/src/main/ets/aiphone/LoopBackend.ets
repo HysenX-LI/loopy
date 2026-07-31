@@ -5,6 +5,7 @@ import { ReActAgentRunner } from '../agent/ReActAgentRunner';
 import { ToolRegistry } from '../agent/ToolRegistry';
 import { LlmProvider } from '../model/LlmProvider';
 import { LocalModel } from '../model/LocalModel';
+import { SessionBackedModel } from '../model/SessionBackedModel';
 import { OpenAiCompatibleModel } from '../model/OpenAiCompatibleModel';
 import { ScriptedLocalModel } from '../model/ScriptedLocalModel';
 import { aiphoneInfoJsonl, splitJsonl } from './AiphoneA2ui';

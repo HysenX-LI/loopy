@@ -13,6 +13,7 @@ export { ReActAgentRunner, AgentListener, UiRenderHandler } from './src/main/ets
 export { LocalModel } from './src/main/ets/model/LocalModel';
 export { LlmProvider } from './src/main/ets/model/LlmProvider';
 export { ScriptedLocalModel } from './src/main/ets/model/ScriptedLocalModel';
+export { SessionBackedModel, LlmNativeBinding, LlmMessage, ResponseChunk, SessionBackedModelOptions } from './src/main/ets/model/SessionBackedModel';
 export { ScriptedA2uiModel, buildTaskCardComponents } from './src/main/ets/a2ui/ScriptedA2uiModel';
 export { OpenAiCompatibleModel } from './src/main/ets/model/OpenAiCompatibleModel';
 export { createLoopModel, createLoopModelInfo, LoopModelInfo } from './src/main/ets/model/LoopModelFactory';

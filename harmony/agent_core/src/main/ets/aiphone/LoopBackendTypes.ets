@@ -1,4 +1,5 @@
 import { AgentEvent } from '../agent/AgentEvent';
+import type { LlmNativeBinding } from '../model/SessionBackedModel';
 import { A2uiSurfaceState } from './runtime/A2uiTypes';
 
 export interface LoopModelSettings {
@@ -7,6 +8,7 @@ export interface LoopModelSettings {
   apiKey: string;
   model: string;
   customParametersJson: string;
+  useLocalLlm?: boolean;
 }
 
 export interface LoopMessage {
@@ -25,6 +27,7 @@ export interface LoopBackendRequest {
   persona?: Object;
   ignoreToolSurfaceUpdates?: boolean;
   maxSteps: number;
+  localLlmBinding?: LlmNativeBinding;
 }
 
 export interface LoopBackendCallbacks {
