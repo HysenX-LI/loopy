@@ -33,6 +33,9 @@ export async function getLocalLlmBinding(): Promise<LlmNativeBinding | null> {
       },
       abortRequest: (session: number, request: number): number => {
         return libLlm.llmAbortRequest(session, request);
+      },
+      enableCollaboration: (coInfo: string): number => {
+        return libLlm.llmEnableCollaboration(coInfo);
       }
     };
     return cachedBinding;

@@ -98,6 +98,15 @@ uint32_t llmAbortRequest(uint32_t session, uint32_t request) {
     return static_cast<uint32_t>(ret);
 }
 
+// --- 协同推理 ---
+
+// PRODUCTION_REPLACE: CoInfo JSON 格式预留，当前固定传空 JSON "{}"。
+// 底层 C++ 负责监听端口、向对端建联，app 层不传建联信息。
+// 调用即触发本端进入协同模式。
+uint32_t llmEnableCollaboration(std::string coInfo) {
+    return static_cast<uint32_t>(XXXXX_EnableCollaboration(coInfo.c_str()));   // PRODUCTION_REPLACE
+}
+
 // --- AKI 绑定注册 ---
 
 JSBIND_CLASS(CreateSessionResult) {
@@ -115,6 +124,7 @@ JSBIND_GLOBAL() {
     JSBIND_FUNCTION(llmDestroySession);
     JSBIND_FUNCTION(llmSubmitRequest);
     JSBIND_FUNCTION(llmAbortRequest);
+    JSBIND_FUNCTION(llmEnableCollaboration);
 }
 
 JSBIND_ADDON(llm);  // 生成 libllm.so

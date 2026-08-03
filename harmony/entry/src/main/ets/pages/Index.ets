@@ -16,11 +16,15 @@ import {
   ReActAgentRunner,
   saveConversation,
   ScriptedA2uiModel,
+  SessionBackedModel,
+  LlmProvider,
+  LoopModelInfo,
   SkillSnapshot,
   ToolRegistry,
   UiRenderHandler
 } from '@loop/agent-core';
 import { getLocalLlmBinding } from '../llm/LocalLlmBinding';
+import { CollaborationController } from '../llm/CollaborationController';
 import { A2uiFallbackView } from '../agenui/A2uiFallbackView';
 import { hasRenderableRoot, parseComponentsFromJsonl } from '../agenui/A2uiFallbackParser';
 import { componentsFromUiEvent } from '../agenui/LoopUiApplier';
@@ -44,6 +48,7 @@ struct Index {
   private lastUiTask: string = '';
   private toolRegistryPromise: Promise<ToolRegistry> | null = null;
   private toolRegistryIncludesSkills: boolean = false;
+  private collabController: CollaborationController | null = null;
 
   private getAbilityContext(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -56,6 +61,21 @@ struct Index {
     createLoopModelInfo(context).then((info) => {
       this.updateModelStatus(info.mode, info.modelName);
     });
+    // 协同推理：进入会话页面即触发 EnableCollaboration + 广播 hello。
+    // libllm.so 不可用 / readUseLocalLlm 关闭时 controller 不启用，应用仍可用。
+    getLocalLlmBinding().then((binding) => {
+      if (binding === null) {
+        return;
+      }
+      LlmProvider.readUseLocalLlm(context).then((useLocal) => {
+        if (!useLocal) {
+          return;
+        }
+        const controller = new CollaborationController(binding);
+        this.collabController = controller;
+        controller.init().catch((_error: Error): void => {});
+      });
+    });
   }
 
   aboutToDisappear(): void {
@@ -63,6 +83,9 @@ struct Index {
     this.toolRegistryPromise = null;
     this.toolRegistryIncludesSkills = false;
     tools?.then(async (registry: ToolRegistry): Promise<void> => registry.close()).catch((_error: Error): void => {});
+    const controller = this.collabController;
+    this.collabController = null;
+    controller?.dispose().catch((_error: Error): void => {});
   }
 
   build() {
@@ -136,6 +159,9 @@ struct Index {
           .onChange((value: string) => {
             this.message = value;
           })
+          .onFocus(() => {
+            this.collabController?.onInputFocused();
+          })
           .onSubmit(() => {
             this.runAgent();
           })
@@ -172,30 +198,40 @@ struct Index {
 
     let finalAnswer: string | null = null;
 
-    let disposableModel: SessionBackedModel | null = null;
+    // 协同模式：model 由 controller 长期持有，已提前 prepareSession，run 复用已建会话。
+    // Send 结束后由 controller.onSendFinished() 复位会话，不在此 dispose。
+    const collab = this.collabController;
+    let modelInfo: LoopModelInfo | null = null;
+    let skillSnapshot: SkillSnapshot | undefined = undefined;
 
 try {
       const context = this.getAbilityContext();
       const localBinding = await getLocalLlmBinding();
-      let modelInfo = await createLoopModelInfo(context, undefined, localBinding ?? undefined);
-      let skillSnapshot: SkillSnapshot | undefined = undefined;
-      if (modelInfo.mode === 'llm') {
-        skillSnapshot = this.skillSnapshot ?? await createSkillSnapshot(context);
-        this.skillSnapshot = skillSnapshot;
-        modelInfo = await createLoopModelInfo(context, skillSnapshot, localBinding ?? undefined);
+      if (collab !== null) {
+        // 协同分支：复用 controller 的 SessionBackedModel
+        modelInfo = {
+          model: collab.getModel(),
+          mode: 'local',
+          modelName: 'local-llm-collab'
+        };
+      } else {
+        modelInfo = await createLoopModelInfo(context, undefined, localBinding ?? undefined);
+        if (modelInfo.mode === 'llm') {
+          skillSnapshot = this.skillSnapshot ?? await createSkillSnapshot(context);
+          this.skillSnapshot = skillSnapshot;
+          modelInfo = await createLoopModelInfo(context, skillSnapshot, localBinding ?? undefined);
+        }
       }
-      this.updateModelStatus(modelInfo.mode, modelInfo.modelName);
-      if (modelInfo.model instanceof SessionBackedModel) {
-        disposableModel = modelInfo.model as SessionBackedModel;
-      }
+      this.updateModelStatus(modelInfo!.mode, modelInfo!.modelName);
 
       const uiHandler = await this.buildUiHandler();
-      if (modelInfo.mode === 'llm' && skillSnapshot !== undefined && !this.toolRegistryIncludesSkills) {
+      const info = modelInfo!;
+      if (info.mode === 'llm' && skillSnapshot !== undefined && !this.toolRegistryIncludesSkills) {
         const oldTools = this.toolRegistryPromise;
         oldTools?.then(async (registry: ToolRegistry): Promise<void> => registry.close()).catch((_error: Error): void => {});
         this.toolRegistryPromise = createConfiguredLoopToolRegistry(context, skillSnapshot);
         this.toolRegistryIncludesSkills = true;
-      } else if (modelInfo.mode !== 'llm' && this.toolRegistryIncludesSkills) {
+      } else if (info.mode !== 'llm' && this.toolRegistryIncludesSkills) {
         const oldTools = this.toolRegistryPromise;
         oldTools?.then(async (registry: ToolRegistry): Promise<void> => registry.close()).catch((_error: Error): void => {});
         this.toolRegistryPromise = createConfiguredLoopToolRegistry(context);
@@ -206,12 +242,12 @@ try {
       }
       const tools = await this.toolRegistryPromise;
       const runner = new ReActAgentRunner(
-        modelInfo.model,
+        info.model,
         tools,
         MAX_STEPS,
         uiHandler,
         skillSnapshot,
-        modelInfo.mode === 'llm'
+        info.mode === 'llm'
       );
 
       await runner.run(task, (event: AgentEvent) => {
@@ -232,8 +268,11 @@ try {
         this.addEvent(event);
       }, this.conversation);
     } finally {
-      if (disposableModel !== null) {
-        disposableModel.dispose();
+      if (collab !== null) {
+        // 协同：复位会话，下一轮输入再 prepareSession + 广播
+        collab.onSendFinished();
+      } else if (modelInfo !== null && modelInfo.model instanceof SessionBackedModel) {
+        (modelInfo.model as SessionBackedModel).dispose();
       }
       if (finalAnswer !== null) {
         this.conversation.addUser(task);
@@ -284,9 +323,11 @@ try {
     this.hasUiPanel = this.uiComponents.length > 0;
   }
 
-  private updateModelStatus(mode: 'llm' | 'scripted', modelName: string): void {
+  private updateModelStatus(mode: 'llm' | 'scripted' | 'local', modelName: string): void {
     if (mode === 'llm') {
       this.modelStatus = `LLM: ${modelName}`;
+    } else if (mode === 'local') {
+      this.modelStatus = `Local LLM: ${modelName}`;
     } else {
       this.modelStatus = 'Offline demo (no API key — add entry/.../rawfile/llm_config.json)';
     }
@@ -318,6 +359,8 @@ try {
     this.uiComponents = [];
     this.hasUiPanel = false;
     this.lastUiTask = '';
+    // 协同：复位会话，下一轮输入再 prepareSession + 广播
+    this.collabController?.onClear();
   }
 
   private addEvent(event: AgentEvent): void {
