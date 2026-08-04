@@ -7,6 +7,7 @@ interface LlmConfigJson {
   baseUrl?: string;
   model?: string;
   customParametersJson?: string;
+  useLocalLlm?: boolean;
 }
 
 export class LlmProvider {
