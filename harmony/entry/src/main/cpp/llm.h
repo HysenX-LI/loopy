@@ -57,4 +57,8 @@ XXXXX_SubmitRequestResult XXXX_SubmitRequest(XXXXX_Session session,
 
 XXXXX_ErrorCode XXXXX_AbortRequest(XXXXX_Session session, XXXXX_Request request);
 
+/* PRODUCTION_REPLACE: CoInfo 格式预留，当前固定传空 JSON "{}"。
+ * 底层 C++ 负责监听端口、向对端建联，app 层不传建联信息。
+ * 调用即触发本端进入协同模式。 */
+XXXXX_ErrorCode XXXXX_EnableCollaboration(const char* CoInfo);
 #endif /* LLM_H */

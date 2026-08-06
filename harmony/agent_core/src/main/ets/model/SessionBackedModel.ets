@@ -24,6 +24,12 @@ export interface LlmNativeBinding {
     callback: (response: string) => void
   ): { request: number; error: number };
   abortRequest(session: number, request: number): number;
+  /**
+   * 协同推理建链。
+   * 底层负责监听端口、向对端建联，app 层不传建联信息，当前固定传 "{}"。
+   * 调用即触发本端进入协同模式。
+   */
+  enableCollaboration(coInfo: string): number;
 }
 
 export interface LlmMessage {
@@ -93,6 +99,49 @@ export class SessionBackedModel implements LocalModel {
       }
       this.sessionId = null;
     }
+  }
+
+  /**
+   * 提前创建底层会话（幂等：已存在则跳过）。
+   * 协同推理流程：用户首次在输入框输入内容时调用，让底层与协同设备同步建好会话，
+   * 这样点击 Send 时 SubmitRequest 可直接复用、无需等待建链。
+   * 不修改 messages/lastPrompt/lastResponse —— 它们由 complete() 在首次提交时解析。
+   */
+  prepareSession(): void {
+    if (this.disposed) return;
+    if (this.sessionId !== null) return;
+    try {
+      const result = this.binding.createSession(this.options.attributes ?? '{}');
+      if (result.error !== 0) {
+        skillLogWarn('SessionBackedModel: prepareSession failed: error=' + result.error);
+        return;
+      }
+      this.sessionId = result.session;
+      skillLogInfo('SessionBackedModel: prepareSession ok session=' + this.sessionId);
+    } catch (error) {
+      skillLogWarn('SessionBackedModel: prepareSession exception: ' + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  /**
+   * 销毁底层会话并清空对话状态，但不置 disposed（可继续创建新会话）。
+   * 协同推理流程：一次 Send 结束 / Clear 时调用，复位到“待建会话”状态，
+   * 下一轮输入再 prepareSession + 广播触发对端同步。
+   */
+  closeSession(): void {
+    if (this.disposed) return;
+    if (this.sessionId !== null) {
+      try {
+        this.binding.destroySession(this.sessionId);
+      } catch (error) {
+        skillLogWarn('SessionBackedModel: closeSession destroySession failed: ' + (error instanceof Error ? error.message : String(error)));
+      }
+      this.sessionId = null;
+    }
+    this.messages = [];
+    this.lastPrompt = '';
+    this.lastResponse = '';
+    skillLogInfo('SessionBackedModel: closeSession ok');
   }
 
   async complete(prompt: string, _conversation?: ConversationContext): Promise<string> {
